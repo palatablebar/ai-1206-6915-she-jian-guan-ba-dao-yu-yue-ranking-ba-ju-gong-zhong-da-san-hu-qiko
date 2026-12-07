@@ -1,0 +1,21 @@
+{
+  "policy_name": "archery-range-standard-v1",
+  "temperature": 1.45,
+  "ood_energy_threshold": -1.8,
+  "max_raw_logit": 500.0,
+  "top_k_default": 6,
+  "sliding_window_size": 3,
+  "max_consecutive_same_distance": 1,
+  "max_consecutive_same_bow": 1,
+  "distance_quotas": {
+    "10": "0.20",
+    "18": "0.35",
+    "30": "0.25",
+    "50": "0.20"
+  },
+  "peak_hours_utc": [10, 11, 12, 13, 18, 19, 20],
+  "peak_hour_boost": 0.18,
+  "freshness_decay_lambda": 0.015,
+  "maint_overtime_guard_minutes": 0,
+  "supported_bows": ["recurve", "compound", "barebow"]
+}

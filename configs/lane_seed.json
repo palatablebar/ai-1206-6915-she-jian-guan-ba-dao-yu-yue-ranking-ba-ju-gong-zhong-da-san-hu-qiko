@@ -1,0 +1,128 @@
+{
+  "reference_time_utc": "2026-12-06T11:00:00Z",
+  "lanes": [
+    {
+      "lane_id": "L-10-A1",
+      "zone": "室内短距A区",
+      "distance_m": 10,
+      "allowed_bows": ["barebow", "recurve"],
+      "primary_bow": "barebow",
+      "lux_level": 820.0,
+      "wind_baffle_score": 96.0,
+      "avg_ring_score": 8.95,
+      "target_butt_wear": 0.14,
+      "butt_replaced_at_utc": "2026-12-06T06:00:00Z",
+      "maintenance_windows": [
+        {"window_id": "MW-101", "start": "2026-12-06T09:00:00Z", "end": "2026-12-06T10:00:00Z", "reason": "草靶表面修整"}
+      ]
+    },
+    {
+      "lane_id": "L-10-A2",
+      "zone": "室内短距A区",
+      "distance_m": 10,
+      "allowed_bows": ["recurve", "barebow"],
+      "primary_bow": "recurve",
+      "lux_level": 790.0,
+      "wind_baffle_score": 95.0,
+      "avg_ring_score": 8.70,
+      "target_butt_wear": 0.22,
+      "butt_replaced_at_utc": "2026-12-05T18:00:00Z",
+      "maintenance_windows": []
+    },
+    {
+      "lane_id": "L-18-B1",
+      "zone": "室内标准B区",
+      "distance_m": 18,
+      "allowed_bows": ["recurve", "barebow"],
+      "primary_bow": "recurve",
+      "lux_level": 910.0,
+      "wind_baffle_score": 98.0,
+      "avg_ring_score": 9.25,
+      "target_butt_wear": 0.10,
+      "butt_replaced_at_utc": "2026-12-06T08:30:00Z",
+      "maintenance_windows": [
+        {"window_id": "MW-201", "start": "2026-12-06T11:00:00Z", "end": "2026-12-06T12:00:00Z", "reason": "常规换靶芯"}
+      ]
+    },
+    {
+      "lane_id": "L-18-B2",
+      "zone": "室内标准B区",
+      "distance_m": 18,
+      "allowed_bows": ["recurve", "compound"],
+      "primary_bow": "recurve",
+      "lux_level": 885.0,
+      "wind_baffle_score": 94.0,
+      "avg_ring_score": 9.05,
+      "target_butt_wear": 0.19,
+      "butt_replaced_at_utc": "2026-12-06T03:00:00Z",
+      "maintenance_windows": []
+    },
+    {
+      "lane_id": "L-18-B3",
+      "zone": "室内标准B区",
+      "distance_m": 18,
+      "allowed_bows": ["compound", "barebow"],
+      "primary_bow": "compound",
+      "lux_level": 860.0,
+      "wind_baffle_score": 92.0,
+      "avg_ring_score": 9.42,
+      "target_butt_wear": 0.16,
+      "butt_replaced_at_utc": "2026-12-06T04:30:00Z",
+      "maintenance_windows": []
+    },
+    {
+      "lane_id": "L-30-C1",
+      "zone": "半室外中距C区",
+      "distance_m": 30,
+      "allowed_bows": ["recurve", "compound"],
+      "primary_bow": "recurve",
+      "lux_level": 740.0,
+      "wind_baffle_score": 81.0,
+      "avg_ring_score": 8.62,
+      "target_butt_wear": 0.28,
+      "butt_replaced_at_utc": "2026-12-05T12:00:00Z",
+      "maintenance_windows": []
+    },
+    {
+      "lane_id": "L-30-C2",
+      "zone": "半室外中距C区",
+      "distance_m": 30,
+      "allowed_bows": ["compound", "recurve"],
+      "primary_bow": "compound",
+      "lux_level": 775.0,
+      "wind_baffle_score": 84.0,
+      "avg_ring_score": 9.18,
+      "target_butt_wear": 0.18,
+      "butt_replaced_at_utc": "2026-12-06T05:00:00Z",
+      "maintenance_windows": []
+    },
+    {
+      "lane_id": "L-50-D1",
+      "zone": "室外长距D区",
+      "distance_m": 50,
+      "allowed_bows": ["compound", "recurve"],
+      "primary_bow": "compound",
+      "lux_level": 680.0,
+      "wind_baffle_score": 73.0,
+      "avg_ring_score": 9.35,
+      "target_butt_wear": 0.21,
+      "butt_replaced_at_utc": "2026-12-06T01:00:00Z",
+      "maintenance_windows": []
+    },
+    {
+      "lane_id": "L-50-D2",
+      "zone": "室外长距D区",
+      "distance_m": 50,
+      "allowed_bows": ["recurve", "barebow"],
+      "primary_bow": "recurve",
+      "lux_level": 660.0,
+      "wind_baffle_score": 71.0,
+      "avg_ring_score": 8.40,
+      "target_butt_wear": 0.31,
+      "butt_replaced_at_utc": "2026-12-05T08:00:00Z",
+      "maintenance_windows": [
+        {"window_id": "MW-502", "start": "2026-12-06T12:00:00+08:00", "end": "2026-12-06T14:00:00+08:00", "reason": "激光测距校靶"}
+      ]
+    }
+  ]
+}

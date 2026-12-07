@@ -1,0 +1,55 @@
+{
+  "windows": [
+    {
+      "lane_id": "L-18-B1",
+      "window_id": "MW-ADJ-1",
+      "start": "2026-12-06T09:00:00Z",
+      "end": "2026-12-06T10:00:00Z",
+      "reason": "上午常规拔箭靶面翻转"
+    },
+    {
+      "lane_id": "L-18-B1",
+      "window_id": "MW-ADJ-2",
+      "start": "2026-12-06T10:00:00Z",
+      "end": "2026-12-06T11:00:00Z",
+      "reason": "紧邻接续计时灯光校准"
+    },
+    {
+      "lane_id": "L-30-C1",
+      "window_id": "MW-OVL-1",
+      "start": "2026-12-06T19:00:00+08:00",
+      "end": "2026-12-06T20:30:00+08:00",
+      "reason": "防风帘轨道加固"
+    },
+    {
+      "lane_id": "L-30-C1",
+      "window_id": "MW-OVL-2",
+      "start": "2026-12-06T12:00:00Z",
+      "end": "2026-12-06T13:00:00Z",
+      "reason": "重复排班校靶检修"
+    }
+  ],
+  "constant_telemetry_lanes": [
+    {
+      "lane_id": "L-CONST-1",
+      "lux_level": 100000.0,
+      "wind_baffle_score": 88.0,
+      "avg_ring_score": 9.0,
+      "target_butt_wear": 0.2
+    },
+    {
+      "lane_id": "L-CONST-2",
+      "lux_level": 100000.0,
+      "wind_baffle_score": 88.0,
+      "avg_ring_score": 9.0,
+      "target_butt_wear": 0.2
+    },
+    {
+      "lane_id": "L-CONST-3",
+      "lux_level": 100000.0,
+      "wind_baffle_score": 88.0,
+      "avg_ring_score": 9.0,
+      "target_butt_wear": 0.2
+    }
+  ]
+}

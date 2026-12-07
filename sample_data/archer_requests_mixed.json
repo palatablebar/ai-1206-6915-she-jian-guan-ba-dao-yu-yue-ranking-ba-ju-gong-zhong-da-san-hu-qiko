@@ -1,0 +1,56 @@
+{
+  "clean_requests": [
+    {
+      "request_id": "REQ-20261206-001",
+      "archer_id": "ARCH-1008",
+      "bow_type": "反曲弓",
+      "target_distance_m": "18m",
+      "draw_weight_lbs": 36.0,
+      "preferred_slot_start": "2026-12-06T18:00:00+08:00",
+      "preferred_slot_end": "2026-12-06T19:00:00+08:00",
+      "top_k": 6
+    },
+    {
+      "request_id": "REQ-20261206-002",
+      "archer_id": "ARCH-2045",
+      "bow_type": "复合弓",
+      "target_distance_m": "50米",
+      "draw_weight_lbs": 58.0,
+      "preferred_slot_start": "2026-12-06T12:00:00Z",
+      "preferred_slot_end": "2026-12-06T13:00:00Z",
+      "top_k": 6
+    }
+  ],
+  "dirty_requests": [
+    {
+      "request_id": "REQ-DIRTY-001",
+      "archer_id": "  ＡＲＣＨ－９０１\u200b ",
+      "bow_type": "传统光弓",
+      "target_distance_m": "N/A",
+      "draw_weight_lbs": "-",
+      "preferred_slot_start": "2026-12-06T10:00:00Z",
+      "preferred_slot_end": "2026-12-06T11:00:00Z",
+      "top_k": 6
+    },
+    {
+      "request_id": "REQ-OOD-002",
+      "archer_id": "ARCH-OOD-77",
+      "bow_type": "重型机械弩",
+      "target_distance_m": "120m",
+      "draw_weight_lbs": 165.0,
+      "preferred_slot_start": "2026-12-06T11:00:00Z",
+      "preferred_slot_end": "2026-12-06T12:00:00Z",
+      "top_k": 5
+    },
+    {
+      "request_id": "REQ-FULLWIDTH-003",
+      "archer_id": "ARCH-3030",
+      "bow_type": "Ｒｅｃｕｒｖｅ",
+      "target_distance_m": "３０ｍ",
+      "draw_weight_lbs": "42.5lbs",
+      "preferred_slot_start": "2026-12-06T19:00:00+08:00",
+      "preferred_slot_end": "2026-12-06T20:00:00+08:00",
+      "top_k": 6
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "cutoff_k": 5,
+  "target_distance_distribution": {
+    "10": 0.20,
+    "18": 0.35,
+    "30": 0.25,
+    "50": 0.20
+  },
+  "queries": [
+    {
+      "query_id": "Q-NORMAL-1",
+      "ranked_lanes": [
+        {"lane_id": "L-18-B2", "distance_m": 18, "bow_type": "recurve"},
+        {"lane_id": "L-30-C2", "distance_m": 30, "bow_type": "compound"},
+        {"lane_id": "L-10-A1", "distance_m": 10, "bow_type": "barebow"},
+        {"lane_id": "L-50-D1", "distance_m": 50, "bow_type": "compound"},
+        {"lane_id": "L-18-B3", "distance_m": 18, "bow_type": "recurve"}
+      ],
+      "relevance": {
+        "L-18-B2": 3,
+        "L-18-B3": 2,
+        "L-30-C2": 2,
+        "L-10-A1": 1,
+        "L-50-D1": 1
+      }
+    },
+    {
+      "query_id": "Q-EMPTY-POOL",
+      "ranked_lanes": [],
+      "relevance": {
+        "L-18-B2": 3
+      }
+    },
+    {
+      "query_id": "Q-ALL-NEGATIVE",
+      "ranked_lanes": [
+        {"lane_id": "L-10-A2", "distance_m": 10, "bow_type": "barebow"},
+        {"lane_id": "L-50-D2", "distance_m": 50, "bow_type": "recurve"}
+      ],
+      "relevance": {
+        "L-10-A2": 0,
+        "L-50-D2": 0
+      }
+    }
+  ]
+}
