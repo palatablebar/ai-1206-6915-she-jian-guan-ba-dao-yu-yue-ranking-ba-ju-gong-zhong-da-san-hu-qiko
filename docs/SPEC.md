@@ -51,7 +51,30 @@ $$\sum_{d \in D} a_d = K$$
   $$t_{\text{req,start}} < t_{\text{maint,end}} \quad \land \quad t_{\text{maint,start}} < t_{\text{req,end}}$$
 - 靶面新换靶墩时效衰减因子：$\exp(-\lambda \cdot \Delta h)$，其中 $\Delta h \ge 0$ 为距离上次换靶的小时数；黄金时段内叠加策略权重 `peak_hour_boost`。
 
-## 4. 状态码与诊断枚举
+## 4. 终榜管线与预约回执契约
+
+### 4.1 终榜重排管线顺序
+预约接口（`POST /api/rank/lanes` / `CLI rank`）对每个请求按以下顺序产出结果：
+1. 请求清洗与精排打分（全量靶道打分池）；
+2. 首批候选：对打分池做可行性保障打散得到检修前 `top_k` 名单；
+3. 检修过滤：全量打分池过严格半开检修窗，得到**可约靶道名单**（`bookable_lanes`），封道靶道列入 `blocked_lanes`；
+4. 终榜：在可约名单上按换靶时效分（新鲜度 + 黄金时段加权）重排，再次做可行性保障打散；首批缺额时从可约余量补足至 `top_k`；
+5. 回执对账并入台账。
+
+### 4.2 预约回执（`receipt`）字段
+| 字段 | 含义 |
+|---|---|
+| `final_lane_ids` | 终榜有序靶道名单（对账基准） |
+| `first_batch_lane_ids` | 检修前首批候选名单 |
+| `bookable_lane_ids` / `blocked_lane_ids` | 检修后可约名单 / 当前封道名单 |
+| `substitutes[]` | 替补条目：`lane_id`、`final_rank`、`replaces_lane_id`（被顶替的首批靶道，同靶距优先配对）、`replaces_blocked`、`replaces_reason`（`MAINT_WINDOW_BLOCKED` 封道顶替 / `OUTSCORED_AFTER_RERANK` 换靶时效分挤占） |
+| `dropped_first_batch[]` | 掉出终榜的首批靶道及 `was_blocked` 标记 |
+| `quota_gaps[]` | 各靶距配额缺口：`allocated`（原始 `top_k` 配额）、`achieved`（终榜实得）、`gap = max(0, allocated - achieved)` |
+| `churn` | 改动量指标：`changed_slots`（终榜与首批同位不一致槽数）、`kept`、`reordered`、`substitutes`、`dropped` |
+
+可行性保底：只要可约池中存在同时满足靶距配额与靶距、弓种滑窗上限的排法，`final_lineup` 必然满足全部规则（完备回溯搜索）；无可行排法时确定性降级并保留 `DIVERSITY_RELAXED` / `QUOTA_SHORTFALL` 原因码。策略切换再回滚后，重排仍按请求时的当前封道集合计算（重排缓存签名含全部检修窗口）。
+
+## 5. 状态码与诊断枚举
 - 清洗诊断：`ALIAS_MAPPED`、`DEFAULTED_DISTANCE`、`DEFAULTED_DRAW_WEIGHT`、`UNRECOGNIZED_BOW_TYPE`、`DRAW_WEIGHT_OUT_OF_RANGE`、`TIMEZONE_NORMALIZED_UTC`
 - 特征诊断：`ZERO_VARIANCE_FEATURE`、`NON_FINITE_TELEMETRY_REPLACED`
 - 精排诊断：`OOD_UNSUPPORTED_BOW_SPEC`、`OOD_FREE_ENERGY_EXCEEDED`、`EMPTY_VALID_CANDIDATES`

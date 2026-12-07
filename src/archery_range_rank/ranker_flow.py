@@ -9,10 +9,17 @@ from typing import Any, Sequence
 from archery_range_rank.archer_pref_prep import ArcherPrefPrepService, RawArcherRequest
 from archery_range_rank.archery_rank_journal import ArcheryRankJournalService, JournalExportSummary
 from archery_range_rank.bow_welford_norm import BowWelfordNormService, LaneTelemetry
-from archery_range_rank.distance_div_mix import DistanceDivMixService, DiversificationConfig
+from archery_range_rank.distance_div_mix import (
+    DistanceDivMixService,
+    DiversificationConfig,
+    DiversifiedLaneSlot,
+    DiversifiedRankingResult,
+    allocate_distance_quotas,
+)
 from archery_range_rank.lane_match_ranker import (
     BatchLaneSlot,
     LaneMatchRankerService,
+    LaneScoreRecord,
 )
 from archery_range_rank.range_policy_vault import (
     InvalidationBroadcastReceipt,
@@ -109,7 +116,12 @@ class ArcheryRankingPipeline:
         extra_windows: Sequence[MaintenanceWindow] = (),
         use_cache: bool = True,
     ) -> dict[str, Any]:
-        """Run full ranking pipeline for a single archer reservation request."""
+        """Run full ranking pipeline for a single archer reservation request.
+
+        Pipeline order: sanitize -> score -> first-batch diversify -> maintenance
+        filter over the full scored pool (bookable lane list) -> feasibility-guaranteed
+        final lineup with backfill -> booking receipt reconciliation -> journal.
+        """
         edition = self.policy_vault.get_active_edition()
         policy = edition.payload
         sanitized = self.pref_service.prepare(raw_request)
@@ -122,9 +134,10 @@ class ArcheryRankingPipeline:
 
         div_service = self._active_div_service(policy)
         all_windows = list(self.maint_windows) + list(extra_windows)
+        quotas = policy.get("distance_quotas", {})
 
         if score_res.is_ood:
-            div_res = div_service.diversify((), 0, policy.get("distance_quotas", {}))
+            first_batch_res = div_service.diversify((), 0, quotas)
             rerank_res = self.rerank_service.rerank(
                 sanitized.request_id,
                 (),
@@ -134,52 +147,76 @@ class ArcheryRankingPipeline:
                 self.butt_replaced_by_lane,
                 use_cache=use_cache,
             )
+            final_res = div_service.diversify((), 0, quotas)
+            receipt = self._build_booking_receipt(
+                edition, sanitized, first_batch_res, final_res, rerank_res, quotas
+            )
             journal_rec = self.journal_service.record_decision(
                 rerank_res,
                 is_ood_rejected=True,
                 rejection_reason=score_res.rejection_reason,
-                quota_summary=div_res.quota_report.to_dict(),
+                quota_summary=final_res.quota_report.to_dict(),
                 extra_diagnostics=score_res.diagnostics,
+                final_lane_ids=(),
+                receipt=receipt,
             )
         else:
-            # Score more candidates before maintenance filtering so top_k survives maintenance drops
-            pre_pool_k = min(len(score_res.scores), max(sanitized.top_k, sanitized.top_k + 3))
-            div_res = div_service.diversify(
+            # First batch: feasibility-guaranteed pre-maintenance top_k lineup
+            first_batch_res = div_service.diversify(
                 score_res.scores,
-                pre_pool_k,
-                policy.get("distance_quotas", {}),
+                sanitized.top_k,
+                quotas,
             )
+            # Bookable lane list: run maintenance filtering over the FULL scored pool
+            pool_slots = [
+                DiversifiedLaneSlot(
+                    rank_pos=idx + 1,
+                    lane_id=rec.lane_id,
+                    distance_m=rec.distance_m,
+                    bow_type=rec.bow_type,
+                    calibrated_prob=rec.calibrated_prob,
+                    raw_logit=rec.raw_logit,
+                    quota_bucket_satisfied=False,
+                )
+                for idx, rec in enumerate(score_res.scores)
+            ]
             rerank_res = self.rerank_service.rerank(
                 sanitized.request_id,
-                div_res.selected_lanes,
+                pool_slots,
                 sanitized.slot_start_utc,
                 sanitized.slot_end_utc,
                 all_windows,
                 self.butt_replaced_by_lane,
                 use_cache=use_cache,
             )
-            trimmed_lanes = rerank_res.available_lanes[: sanitized.top_k]
-            if len(trimmed_lanes) != len(rerank_res.available_lanes):
-                from archery_range_rank.target_maint_rerank.contracts import MaintRerankResult
-
-                rerank_res = MaintRerankResult(
-                    request_id=rerank_res.request_id,
-                    config_hash=rerank_res.config_hash,
-                    slot_start_utc=rerank_res.slot_start_utc,
-                    slot_end_utc=rerank_res.slot_end_utc,
-                    is_peak_slot=rerank_res.is_peak_slot,
-                    available_lanes=trimmed_lanes,
-                    blocked_lanes=rerank_res.blocked_lanes,
-                    window_overlaps_detected=rerank_res.window_overlaps_detected,
-                    cache_hit=rerank_res.cache_hit,
-                    diagnostics=rerank_res.diagnostics,
+            # Final lineup: re-decide positions by freshness/peak-adjusted score over
+            # bookable lanes, backfilling from the bookable surplus whenever the first
+            # batch falls short, while upholding quotas and sliding-window caps.
+            final_records = [
+                LaneScoreRecord(
+                    lane_id=item.lane_id,
+                    distance_m=item.distance_m,
+                    bow_type=item.bow_type,
+                    raw_logit=item.final_score,
+                    calibrated_prob=item.final_score,
+                    bow_compatible=True,
+                    distance_gap_m=0,
+                    composite_quality=0.0,
                 )
+                for item in rerank_res.available_lanes
+            ]
+            final_res = div_service.diversify(final_records, sanitized.top_k, quotas)
+            receipt = self._build_booking_receipt(
+                edition, sanitized, first_batch_res, final_res, rerank_res, quotas
+            )
             journal_rec = self.journal_service.record_decision(
                 rerank_res,
                 is_ood_rejected=False,
                 rejection_reason="",
-                quota_summary=div_res.quota_report.to_dict(),
-                extra_diagnostics=div_res.diagnostics,
+                quota_summary=final_res.quota_report.to_dict(),
+                extra_diagnostics=tuple(sorted(set(first_batch_res.diagnostics + final_res.diagnostics))),
+                final_lane_ids=[slot.lane_id for slot in final_res.selected_lanes],
+                receipt=receipt,
             )
 
         return {
@@ -187,14 +224,168 @@ class ArcheryRankingPipeline:
             "config_hash": edition.config_hash,
             "sanitized_request": sanitized.to_dict(),
             "ranking": score_res.to_dict(),
-            "diversification": div_res.to_dict(),
+            "diversification": first_batch_res.to_dict(),
             "maintenance_rerank": rerank_res.to_dict(),
+            "bookable_lanes": [item.to_dict() for item in rerank_res.available_lanes],
+            "final_lineup": self._enrich_final_lineup(final_res, rerank_res, first_batch_res),
+            "receipt": receipt,
             "journal_entry": {
                 "entry_id": journal_rec.entry_id,
                 "seq_id": journal_rec.seq_id,
                 "entry_hash": journal_rec.entry_hash,
                 "prev_entry_hash": journal_rec.prev_entry_hash,
             },
+        }
+
+    def _enrich_final_lineup(
+        self,
+        final_res: DiversifiedRankingResult,
+        rerank_res: Any,
+        first_batch_res: DiversifiedRankingResult,
+    ) -> dict[str, Any]:
+        """Join finalized slots with rerank scoring details and substitute flags."""
+        first_ids = {slot.lane_id for slot in first_batch_res.selected_lanes}
+        rerank_by_id = {item.lane_id: item for item in rerank_res.available_lanes}
+        enriched: list[dict[str, Any]] = []
+        for slot in final_res.selected_lanes:
+            item = rerank_by_id.get(slot.lane_id)
+            enriched.append(
+                {
+                    "rank_pos": slot.rank_pos,
+                    "lane_id": slot.lane_id,
+                    "distance_m": slot.distance_m,
+                    "bow_type": slot.bow_type,
+                    "final_score": round(item.final_score, 8) if item else round(slot.calibrated_prob, 8),
+                    "base_prob": round(item.base_prob, 8) if item else None,
+                    "freshness_factor": round(item.freshness_factor, 6) if item else None,
+                    "peak_boost": round(item.peak_boost, 6) if item else None,
+                    "is_substitute": slot.lane_id not in first_ids,
+                    "quota_bucket_satisfied": slot.quota_bucket_satisfied,
+                    "diversity_relaxed": slot.diversity_relaxed,
+                }
+            )
+        return {
+            "selected_lanes": enriched,
+            "quota_report": final_res.quota_report.to_dict(),
+            "achieved_by_distance": {str(k): v for k, v in final_res.achieved_by_distance.items()},
+            "consecutive_distance_violations": final_res.consecutive_distance_violations,
+            "consecutive_bow_violations": final_res.consecutive_bow_violations,
+            "diagnostics": list(final_res.diagnostics),
+        }
+
+    def _build_booking_receipt(
+        self,
+        edition: PolicyEdition,
+        sanitized: Any,
+        first_batch_res: DiversifiedRankingResult,
+        final_res: DiversifiedRankingResult,
+        rerank_res: Any,
+        distance_weights: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Reconcile the booking receipt against the finalized lineup (终榜对账).
+
+        Lists substitutes (backfilled lanes paired with the dropped first-batch lane
+        they replace), per-distance quota gaps against the original top_k allocation,
+        and churn metrics describing how much the closure forced the lineup to change.
+        """
+        first_slots = list(first_batch_res.selected_lanes)
+        final_slots = list(final_res.selected_lanes)
+        first_ids = [slot.lane_id for slot in first_slots]
+        final_ids = [slot.lane_id for slot in final_slots]
+        first_set = set(first_ids)
+        final_set = set(final_ids)
+        blocked_by_id = {blk.lane_id: blk for blk in rerank_res.blocked_lanes}
+
+        dropped = [slot for slot in first_slots if slot.lane_id not in final_set]
+        substitutes = [slot for slot in final_slots if slot.lane_id not in first_set]
+
+        # Pair each substitute with a dropped first-batch lane, same distance first
+        unpaired_dropped = list(dropped)
+        substitute_entries: list[dict[str, Any]] = []
+        for sub in substitutes:
+            pair = next((cand for cand in unpaired_dropped if cand.distance_m == sub.distance_m), None)
+            if pair is None and unpaired_dropped:
+                pair = unpaired_dropped[0]
+            if pair is not None:
+                unpaired_dropped.remove(pair)
+            blocked = blocked_by_id.get(pair.lane_id) if pair else None
+            substitute_entries.append(
+                {
+                    "lane_id": sub.lane_id,
+                    "final_rank": sub.rank_pos,
+                    "distance_m": sub.distance_m,
+                    "bow_type": sub.bow_type,
+                    "replaces_lane_id": pair.lane_id if pair else None,
+                    "replaces_blocked": blocked is not None,
+                    "replaces_reason": (
+                        "MAINT_WINDOW_BLOCKED"
+                        if blocked is not None
+                        else ("OUTSCORED_AFTER_RERANK" if pair else "")
+                    ),
+                }
+            )
+
+        dropped_entries = [
+            {
+                "lane_id": slot.lane_id,
+                "distance_m": slot.distance_m,
+                "bow_type": slot.bow_type,
+                "was_blocked": slot.lane_id in blocked_by_id,
+            }
+            for slot in dropped
+        ]
+
+        # Quota gaps reconcile against the ORIGINAL top_k allocation, not a shrunk one
+        original_alloc = allocate_distance_quotas(sanitized.top_k, distance_weights).allocated_by_distance
+        quota_gaps = [
+            {
+                "distance_m": dist,
+                "allocated": alloc,
+                "achieved": final_res.achieved_by_distance.get(dist, 0),
+                "gap": max(0, alloc - final_res.achieved_by_distance.get(dist, 0)),
+            }
+            for dist, alloc in sorted(original_alloc.items())
+        ]
+
+        first_pos = {lane_id: idx for idx, lane_id in enumerate(first_ids)}
+        kept = [lane_id for lane_id in final_ids if lane_id in first_set]
+        reordered = sum(
+            1 for idx, lane_id in enumerate(final_ids) if lane_id in first_set and first_pos[lane_id] != idx
+        )
+        changed_slots = sum(
+            1
+            for idx in range(max(len(first_ids), len(final_ids)))
+            if (final_ids[idx] if idx < len(final_ids) else None)
+            != (first_ids[idx] if idx < len(first_ids) else None)
+        )
+
+        return {
+            "request_id": sanitized.request_id,
+            "policy_version": edition.version,
+            "config_hash": edition.config_hash,
+            "slot_start_utc": sanitized.slot_start_utc.isoformat().replace("+00:00", "Z"),
+            "slot_end_utc": sanitized.slot_end_utc.isoformat().replace("+00:00", "Z"),
+            "final_lane_ids": final_ids,
+            "first_batch_lane_ids": first_ids,
+            "bookable_lane_ids": [item.lane_id for item in rerank_res.available_lanes],
+            "blocked_lane_ids": [blk.lane_id for blk in rerank_res.blocked_lanes],
+            "substitutes": substitute_entries,
+            "dropped_first_batch": dropped_entries,
+            "quota_gaps": quota_gaps,
+            "churn": {
+                "changed_slots": changed_slots,
+                "kept": len(kept),
+                "reordered": reordered,
+                "substitutes": len(substitutes),
+                "dropped": len(dropped),
+            },
+            "diagnostics": sorted(
+                set(
+                    list(first_batch_res.diagnostics)
+                    + list(final_res.diagnostics)
+                    + list(rerank_res.diagnostics)
+                )
+            ),
         }
 
     def rank_batch_invariant(

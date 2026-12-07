@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from typing import Any
+from typing import Any, Sequence
 import uuid
 
 from archery_range_rank.target_maint_rerank.contracts import MaintRerankResult
@@ -67,15 +67,29 @@ class ArcheryRankJournalService:
         rejection_reason: str = "",
         quota_summary: dict[str, Any] | None = None,
         extra_diagnostics: tuple[str, ...] = (),
+        final_lane_ids: Sequence[str] | None = None,
+        receipt: dict[str, Any] | None = None,
     ) -> JournalEntryRecord:
-        """Append a ranking and maintenance-exclusion decision to the hash-chained ledger."""
-        ranked_ids = [item.lane_id for item in rerank_result.available_lanes]
+        """Append a ranking and maintenance-exclusion decision to the hash-chained ledger.
+
+        ``final_lane_ids`` carries the post-maintenance finalized lineup (终榜); when
+        omitted, the rerank result's available lanes are used. ``receipt`` embeds the
+        booking reconciliation (substitutes, per-distance quota gaps, churn metrics).
+        """
+        ranked_ids = (
+            [str(lane_id) for lane_id in final_lane_ids]
+            if final_lane_ids is not None
+            else [item.lane_id for item in rerank_result.available_lanes]
+        )
         blocked_ids = [blk.lane_id for blk in rerank_result.blocked_lanes]
         payload = {
             "ranked_lane_ids": ranked_ids,
             "blocked_lane_ids": blocked_ids,
             "blocked_details": [blk.to_dict() for blk in rerank_result.blocked_lanes],
             "available_details": [item.to_dict() for item in rerank_result.available_lanes],
+            "bookable_lane_ids": [item.lane_id for item in rerank_result.available_lanes],
+            "final_lane_ids": ranked_ids,
+            "receipt": receipt or {},
             "is_peak_slot": rerank_result.is_peak_slot,
             "is_ood_rejected": is_ood_rejected,
             "rejection_reason": rejection_reason,

@@ -16,6 +16,10 @@ from .contracts import (
 )
 
 
+class _FeasibilityBudgetExhausted(Exception):
+    """Internal signal raised when the backtracking lineup search exceeds its node budget."""
+
+
 def allocate_distance_quotas(
     total_slots: int,
     distance_weights: Mapping[int | str, Decimal | str | float | int],
@@ -103,6 +107,11 @@ def allocate_distance_quotas(
 class DistanceDivMixService:
     """Re-orders scored lanes to satisfy conserved distance quotas and sliding-window diversity."""
 
+    #: Upper bound on backtracking nodes explored by the strict feasibility search.
+    #: Realistic venue pools finish far below this; the budget only guards against
+    #: adversarial combinatorial blow-ups, in which case we degrade deterministically.
+    feasibility_node_budget: int = 200_000
+
     def __init__(self, config: DiversificationConfig | None = None) -> None:
         self.config = config or DiversificationConfig()
 
@@ -152,18 +161,152 @@ class DistanceDivMixService:
                 bow_violations += 1
         return dist_violations, bow_violations
 
+    def _run_cap_satisfiable(self, remaining_need: Mapping[int, int]) -> bool:
+        """Necessary condition: remaining per-distance counts can still be sequenced.
+
+        For a max run length c, a multiset is arrangeable only if the largest count
+        does not exceed c * (sum of the other counts + 1). Any valid continuation is
+        also a standalone-valid arrangement, so failing this check proves infeasibility.
+        """
+        cap = self.config.max_consecutive_same_distance
+        total = sum(remaining_need.values())
+        for need in remaining_need.values():
+            if need > cap * (total - need + 1):
+                return False
+        return True
+
+    def _search_feasible_lineup(
+        self,
+        pool: Sequence[LaneScoreRecord],
+        target_k: int,
+        allocated: Mapping[int, int],
+    ) -> list[LaneScoreRecord] | None:
+        """Backtracking search for a lineup exactly filling quotas and window caps.
+
+        Returns an ordered list of ``target_k`` records when an arrangement satisfying
+        every distance quota and every distance/bow sliding-window cap exists; returns
+        ``None`` when no such arrangement exists (or the node budget is exceeded).
+        Candidates are tried in pool (preference) order so the first solution found is
+        the greediest feasible one.
+        """
+        if target_k == 0:
+            return []
+        remaining_need: dict[int, int] = {d: q for d, q in allocated.items() if q > 0}
+        if sum(remaining_need.values()) != target_k:
+            return None
+        supply: dict[int, int] = {}
+        for cand in pool:
+            supply[cand.distance_m] = supply.get(cand.distance_m, 0) + 1
+        for dist, need in remaining_need.items():
+            if supply.get(dist, 0) < need:
+                return None
+
+        chosen: list[LaneScoreRecord] = []
+        chosen_slots: list[DiversifiedLaneSlot] = []
+        used_ids: set[str] = set()
+        nodes = 0
+
+        def dfs() -> bool:
+            nonlocal nodes
+            if len(chosen) == target_k:
+                return True
+            nodes += 1
+            if nodes > self.feasibility_node_budget:
+                raise _FeasibilityBudgetExhausted
+            if not self._run_cap_satisfiable(remaining_need):
+                return False
+            for cand in pool:
+                if cand.lane_id in used_ids or remaining_need.get(cand.distance_m, 0) <= 0:
+                    continue
+                if self._violates_window(chosen_slots, cand):
+                    continue
+                chosen.append(cand)
+                chosen_slots.append(
+                    DiversifiedLaneSlot(
+                        rank_pos=len(chosen_slots) + 1,
+                        lane_id=cand.lane_id,
+                        distance_m=cand.distance_m,
+                        bow_type=cand.bow_type,
+                        calibrated_prob=cand.calibrated_prob,
+                        raw_logit=cand.raw_logit,
+                        quota_bucket_satisfied=True,
+                    )
+                )
+                used_ids.add(cand.lane_id)
+                remaining_need[cand.distance_m] -= 1
+                supply[cand.distance_m] -= 1
+                if all(remaining_need[d] <= supply.get(d, 0) for d in remaining_need) and dfs():
+                    return True
+                supply[cand.distance_m] += 1
+                remaining_need[cand.distance_m] += 1
+                used_ids.discard(cand.lane_id)
+                chosen_slots.pop()
+                chosen.pop()
+            return False
+
+        try:
+            if dfs():
+                return list(chosen)
+        except _FeasibilityBudgetExhausted:
+            return None
+        return None
+
     def diversify(
         self,
         candidates: Sequence[LaneScoreRecord],
         top_k: int,
         distance_weights: Mapping[int | str, Decimal | str | float | int],
     ) -> DiversifiedRankingResult:
-        """Select and interleave up to top_k lanes respecting quotas and sliding windows."""
+        """Select and interleave up to top_k lanes respecting quotas and sliding windows.
+
+        A complete backtracking search runs first: whenever an arrangement satisfying
+        every distance quota and sliding-window cap exists, it is returned. Only when
+        no feasible arrangement exists does the deterministic tiered greedy fallback
+        engage, emitting ``DIVERSITY_RELAXED`` / ``QUOTA_SHORTFALL`` diagnostics.
+        """
         target_k = max(0, min(top_k, len(candidates)))
         quota_report = allocate_distance_quotas(target_k, distance_weights)
+        pool = sorted(candidates, key=lambda r: (-r.calibrated_prob, -r.raw_logit, r.lane_id))
+
+        feasible = self._search_feasible_lineup(pool, target_k, quota_report.allocated_by_distance)
+        if feasible is not None:
+            chosen_slots = tuple(
+                DiversifiedLaneSlot(
+                    rank_pos=idx + 1,
+                    lane_id=rec.lane_id,
+                    distance_m=rec.distance_m,
+                    bow_type=rec.bow_type,
+                    calibrated_prob=rec.calibrated_prob,
+                    raw_logit=rec.raw_logit,
+                    quota_bucket_satisfied=True,
+                    diversity_relaxed=False,
+                )
+                for idx, rec in enumerate(feasible)
+            )
+            achieved: dict[int, int] = {d: 0 for d in quota_report.allocated_by_distance}
+            for slot in chosen_slots:
+                achieved[slot.distance_m] = achieved.get(slot.distance_m, 0) + 1
+            dist_v, bow_v = self.count_consecutive_violations(chosen_slots)
+            return DiversifiedRankingResult(
+                selected_lanes=chosen_slots,
+                quota_report=quota_report,
+                achieved_by_distance=achieved,
+                consecutive_distance_violations=dist_v,
+                consecutive_bow_violations=bow_v,
+                diagnostics=(),
+            )
+
+        return self._diversify_relaxed(pool, target_k, quota_report)
+
+    def _diversify_relaxed(
+        self,
+        pool: Sequence[LaneScoreRecord],
+        target_k: int,
+        quota_report: QuotaAllocationReport,
+    ) -> DiversifiedRankingResult:
+        """Deterministic tiered greedy fallback used when no fully feasible lineup exists."""
         remaining_quota = dict(quota_report.allocated_by_distance)
         achieved: dict[int, int] = {d: 0 for d in remaining_quota}
-        pool = sorted(candidates, key=lambda r: (-r.calibrated_prob, -r.raw_logit, r.lane_id))
         used_ids: set[str] = set()
         chosen: list[DiversifiedLaneSlot] = []
         diags: list[str] = []

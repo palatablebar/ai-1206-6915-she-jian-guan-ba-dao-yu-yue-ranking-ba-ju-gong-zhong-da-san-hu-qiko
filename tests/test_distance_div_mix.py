@@ -95,6 +95,69 @@ class TestDistanceDivMix(unittest.TestCase):
         with self.assertRaises(ValueError):
             allocate_distance_quotas(5, {10: "-0.1", 18: "1.1"})
 
+    def test_feasibility_search_finds_lineup_when_greedy_would_dead_end(self) -> None:
+        # Greedy picks L-18-A (highest prob) then dead-ends: the only 30m lane shares
+        # its bow, violating max_consecutive_same_bow. A feasible lineup exists by
+        # starting with the lower-prob compound 18m lane instead.
+        candidates = [
+            _make_record("L-18-A", 18, "recurve", 0.90),
+            _make_record("L-18-B", 18, "compound", 0.85),
+            _make_record("L-30-A", 30, "recurve", 0.80),
+        ]
+        res = self.div.diversify(candidates, top_k=2, distance_weights={18: "0.5", 30: "0.5"})
+        self.assertEqual([s.lane_id for s in res.selected_lanes], ["L-18-B", "L-30-A"])
+        self.assertEqual(res.achieved_by_distance, {18: 1, 30: 1})
+        self.assertEqual(res.consecutive_distance_violations, 0)
+        self.assertEqual(res.consecutive_bow_violations, 0)
+        self.assertFalse(any(d.startswith("DIVERSITY_RELAXED:") for d in res.diagnostics))
+        self.assertTrue(all(s.quota_bucket_satisfied for s in res.selected_lanes))
+
+    def test_feasibility_search_interleaves_scarce_bows(self) -> None:
+        # Two recurves must be separated by the lone barebow/compound lanes; whenever
+        # such an interleaving exists the final lineup must uphold the bow cap.
+        candidates = [
+            _make_record("L-18-A", 18, "recurve", 0.90),
+            _make_record("L-30-A", 30, "recurve", 0.85),
+            _make_record("L-10-A", 10, "barebow", 0.80),
+            _make_record("L-50-A", 50, "compound", 0.75),
+        ]
+        res = self.div.diversify(
+            candidates,
+            top_k=4,
+            distance_weights={10: "0.25", 18: "0.25", 30: "0.25", 50: "0.25"},
+        )
+        self.assertEqual(len(res.selected_lanes), 4)
+        self.assertEqual(res.achieved_by_distance, {10: 1, 18: 1, 30: 1, 50: 1})
+        self.assertEqual(res.consecutive_bow_violations, 0)
+        self.assertEqual(res.consecutive_distance_violations, 0)
+
+    def test_infeasible_pool_still_degrades_with_relaxed_diagnostics(self) -> None:
+        # No feasible arrangement exists (single distance, single bow, cap 1):
+        # the deterministic relaxed fallback must still fill the lineup.
+        candidates = [
+            _make_record("L-18-A", 18, "recurve", 0.50),
+            _make_record("L-18-B", 18, "recurve", 0.40),
+            _make_record("L-18-C", 18, "recurve", 0.30),
+        ]
+        res = self.div.diversify(candidates, top_k=3, distance_weights={18: "1.0"})
+        self.assertEqual(len(res.selected_lanes), 3)
+        self.assertGreater(res.consecutive_distance_violations, 0)
+        self.assertTrue(any(d.startswith("DIVERSITY_RELAXED:") for d in res.diagnostics))
+
+    def test_feasibility_budget_exhaustion_falls_back_deterministically(self) -> None:
+        candidates = [
+            _make_record("L-18-A", 18, "recurve", 0.90),
+            _make_record("L-18-B", 18, "compound", 0.85),
+            _make_record("L-30-A", 30, "recurve", 0.80),
+        ]
+        self.div.feasibility_node_budget = 1
+        try:
+            res = self.div.diversify(candidates, top_k=2, distance_weights={18: "0.5", 30: "0.5"})
+        finally:
+            self.div.feasibility_node_budget = 200_000
+        # Budget blew up before a feasible lineup was proven: relaxed fallback fills slots
+        self.assertEqual(len(res.selected_lanes), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
